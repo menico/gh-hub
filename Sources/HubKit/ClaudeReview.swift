@@ -33,6 +33,8 @@ public struct ClaudeReview: Codable, Hashable, Sendable {
     public var sessionID: String?
     /// Where it ran and as which Claude profile (nil: plain `claude`).
     public var cwd: String?
+    /// The clone a checkout of the PR's head was made from, to make it again.
+    public var clone: String?
     public var profile: String?
     /// "quick" (Hub's own prompt) or "code-review" (the /code-review plugin).
     public var mode: String?
@@ -51,7 +53,7 @@ public struct ClaudeReview: Codable, Hashable, Sendable {
         self.comments = comments
     }
 
-    enum CodingKeys: String, CodingKey { case summary, verdict, risks, comments, reviewedAt, costUSD, sessionID, cwd, profile, mode, persona, handled, submitted, submittedAt }
+    enum CodingKeys: String, CodingKey { case summary, verdict, risks, comments, reviewedAt, costUSD, sessionID, cwd, clone, profile, mode, persona, handled, submitted, submittedAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -63,6 +65,7 @@ public struct ClaudeReview: Codable, Hashable, Sendable {
         costUSD = try? c.decode(Double.self, forKey: .costUSD)
         sessionID = try? c.decode(String.self, forKey: .sessionID)
         cwd = try? c.decode(String.self, forKey: .cwd)
+        clone = try? c.decode(String.self, forKey: .clone)
         profile = try? c.decode(String.self, forKey: .profile)
         mode = try? c.decode(String.self, forKey: .mode)
         persona = try? c.decode(String.self, forKey: .persona)

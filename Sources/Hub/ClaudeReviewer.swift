@@ -167,6 +167,7 @@ final class ClaudeReviewer {
                 let text = String(decoding: data, as: UTF8.self)
                 if var review = ClaudeReview.parse(text) {
                     review.cwd = cwd
+                    if checkedOut != nil { review.clone = clonePath }
                     review.profile = profileName
                     review.mode = mode.rawValue
                     review.persona = persona.name

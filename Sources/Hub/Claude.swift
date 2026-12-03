@@ -40,9 +40,16 @@ final class ClaudeLink {
             .filter { FileManager.default.fileExists(atPath: ($0 as NSString).expandingTildeInPath.replacingOccurrences(of: "~", with: home)) }
     }
 
+    private static func isFolder(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: (path as NSString).expandingTildeInPath, isDirectory: &isDir) && isDir.boolValue
+    }
+
     var codeFolders: [String] {
         let custom = (UserDefaults.standard.string(forKey: "codeFolders") ?? "")
-            .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            // A line that isn't a folder (a typo, a stray key) doesn't count; with none left, the defaults stand.
+            .filter { !$0.isEmpty && Self.isFolder($0) }
         // cpx's bound directories are always worth a look.
         let bound = cpx.bindings.map { ($0.path as NSString).deletingLastPathComponent }
         var seen = Set<String>()
@@ -404,23 +411,39 @@ final class ClaudeLink {
     }
 
     /// Picks up a headless review as a conversation, to ask Claude about it.
-    /// `head`: the commit it reviewed, to put a removed checkout of it back.
-    func resumeReview(_ review: ClaudeReview, title: String, pr: PullRequest, head: String? = nil) throws {
+    /// `head`: the commit it reviewed, to put a removed checkout of it back;
+    /// `account`: who clones the repository if its clone is gone.
+    func resumeReview(_ review: ClaudeReview, title: String, pr: PullRequest, head: String? = nil, account: Account? = nil) throws {
         guard let id = review.sessionID, let cwd = review.cwd else { return }
-        let q = Shell.quote, clone = q(clonePath(for: pr.repo).path)
+        // The clone the checkout came from, while it's there; else the one Hub knows
+        // now, or where a fresh clone goes.
+        let clonePath = review.clone.flatMap { FileManager.default.fileExists(atPath: $0 + "/.git") ? $0 : nil }
+            ?? clonePath(for: pr.repo).path
+        let q = Shell.quote, clone = q(clonePath)
         // A review that ran in a checkout of the PR's head resumes there; it was removed
         // after the review, so check the same commit out again at the same path.
         let inCheckout = cwd.hasPrefix(ReviewCheckout.folder + "/")
         // The checkout is the PR author's code: its .claude settings (hooks) and .mcp.json
         // must not load, so Claude reads your own settings only, as in the review itself.
         let lockdown = inCheckout ? " --setting-sources user --strict-mcp-config" : ""
+        let token = account.map {
+            "GH_TOKEN=\"$(env -u GH_TOKEN -u GITHUB_TOKEN gh auth token --hostname \(q($0.host)) --user \(q($0.login)))\" "
+        } ?? ""
         let restore = !inCheckout ? [] : [
             "if [ ! -d \(q(cwd)) ]; then",
             "  echo 'Checking out the pull request again for this conversation…'",
-            "  git -C \(clone) worktree prune",
-            "  \(head.map { "git -C \(clone) cat-file -e \(q($0))^{commit} 2>/dev/null || " } ?? "")git -C \(clone) fetch --quiet --no-tags origin pull/\(pr.number)/head",
-            "  mkdir -p \(q(ReviewCheckout.folder))",
-            "  \(head.map { "git -C \(clone) worktree add --quiet --detach \(q(cwd)) \(q($0)) 2>/dev/null || " } ?? "")git -C \(clone) worktree add --quiet --detach \(q(cwd)) FETCH_HEAD",
+            "  if [ ! -e \(clone)/.git ]; then",
+            "    echo \(q("Cloning \(pr.repo) into \(clonePath)…"))",
+            "    mkdir -p \(q((clonePath as NSString).deletingLastPathComponent)) && \(token)gh repo clone \(q(pr.repo)) \(clone) -- --quiet",
+            "  fi",
+            "  if [ -e \(clone)/.git ]; then",
+            "    git -C \(clone) worktree prune",
+            "    \(head.map { "git -C \(clone) cat-file -e \(q($0))^{commit} 2>/dev/null || " } ?? "")git -C \(clone) fetch --quiet --no-tags origin pull/\(pr.number)/head",
+            "    mkdir -p \(q(ReviewCheckout.folder))",
+            "    \(head.map { "git -C \(clone) worktree add --quiet --detach \(q(cwd)) \(q($0)) 2>/dev/null || " } ?? "")git -C \(clone) worktree add --quiet --detach \(q(cwd)) FETCH_HEAD",
+            "  fi",
+            // The conversation still opens without the code: Claude remembers the review.
+            "  [ -d \(q(cwd)) ] || { echo \"Couldn't check out the pull request: Claude can discuss the review but can't read the code.\"; mkdir -p \(q(cwd)); }",
             "fi",
         ]
         let profile = review.profile.flatMap { name in cpx.profiles.first { $0.name == name } }
