@@ -519,6 +519,16 @@ struct ClaudeReviewCard: View {
                 Image(systemName: "sparkles").foregroundStyle(Theme.claude.gradient)
                 Text("Claude's review").font(.headline)
                 Spacer()
+                // /ship pushes, fixes and watches the PR: the author's job, so only on your own PRs.
+                // It's a skill only a typed line starts, so it opens as the first message of a
+                // conversation on the PR branch rather than as a headless review.
+                if pr.lane == .mine {
+                    Button {
+                        store.startClaude(on: pr, prompt: "/ship", as: actor)
+                    } label: { Label("/ship", systemImage: "shippingbox") }
+                        .controlSize(.small)
+                        .help("Run /ship on this branch: Claude reviews the change, fixes the real problems, pushes, and watches the PR until it's merged or closed (up to 7 days). It never merges.")
+                }
                 ReviewProfileMenu(pr: pr, actor: actor, profile: profile, overrideKey: $overrideKey)
             }
             if canStart {
