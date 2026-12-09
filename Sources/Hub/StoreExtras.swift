@@ -62,10 +62,11 @@ extension Store {
                 else if let b = found[index].worktree.branch { found[index].prState = states.byBranch[b] }
             }
         }
-        // A worktree whose pull request is merged or closed, with nothing uncommitted
+        // A worktree Hub made whose pull request is merged or closed, with nothing uncommitted
         // or unpushed in it, has nothing left to lose: remove it. Branches stay.
+        // Claude Code's own worktrees wait for "Clean up", where you see the list first.
         var removed: [WorktreeItem] = []
-        for item in found where item.isDone && item.changes.isClean && !worktreeInUse(item.worktree.path) {
+        for item in found where !item.worktree.madeByClaude && item.isDone && item.changes.isClean && !worktreeInUse(item.worktree.path) {
             let tree = item.worktree
             if (try? await Task.detached { try Git.removeWorktree(tree, force: false) }.value) != nil { removed.append(item) }
         }

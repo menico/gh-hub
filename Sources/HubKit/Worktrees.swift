@@ -1,6 +1,7 @@
 import Foundation
 
-/// A git worktree Hub made next to a clone (`<clone>-worktrees/<name>`).
+/// A git worktree Hub made next to a clone (`<clone>-worktrees/<name>`), or one
+/// Claude Code made inside it (`<clone>/.claude/worktrees/<name>`).
 public struct Worktree: Identifiable, Hashable, Sendable {
     public let path: String
     public let clone: String
@@ -8,6 +9,8 @@ public struct Worktree: Identifiable, Hashable, Sendable {
     public let head: String?
     public var id: String { path }
     public var name: String { (path as NSString).lastPathComponent }
+    /// Made by Claude Code (`claude --worktree`), not by Hub.
+    public var madeByClaude: Bool { path.hasPrefix(clone + "/.claude/worktrees/") }
 
     public init(path: String, clone: String, branch: String? = nil, head: String? = nil) {
         self.path = path
@@ -56,12 +59,12 @@ extension Git {
         return found
     }
 
-    /// The worktrees Hub made for a clone (the ones under `<clone>-worktrees/`).
+    /// The worktrees Hub made for a clone (under `<clone>-worktrees/`) and the
+    /// ones Claude Code made in it (under `<clone>/.claude/worktrees/`).
     public static func hubWorktrees(of clone: String) -> [Worktree] {
-        let folder = clone + "-worktrees/"
-        guard FileManager.default.fileExists(atPath: folder) else { return [] }
-        guard let out = try? run(["-C", clone, "worktree", "list", "--porcelain"]) else { return [] }
-        return parseWorktrees(out, clone: clone).filter { $0.path.hasPrefix(folder) }
+        let folders = [clone + "-worktrees/", clone + "/.claude/worktrees/"].filter { FileManager.default.fileExists(atPath: $0) }
+        guard !folders.isEmpty, let out = try? run(["-C", clone, "worktree", "list", "--porcelain"]) else { return [] }
+        return parseWorktrees(out, clone: clone).filter { tree in folders.contains { tree.path.hasPrefix($0) } }
     }
 
     public static func changes(in worktree: String) -> WorktreeChanges {

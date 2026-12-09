@@ -77,7 +77,9 @@ struct ClaudeColumn: View {
         }
     }
 
-    private var removable: [WorktreeItem] { store.worktrees.filter { $0.isDone && $0.changes.isClean } }
+    private var removable: [WorktreeItem] {
+        store.worktrees.filter { $0.isDone && $0.changes.isClean && !store.worktreeInUse($0.worktree.path) }
+    }
 
     private func filter(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
         guard !query.isEmpty else { return sessions }
@@ -167,6 +169,10 @@ struct WorktreeRow: View {
                 Image(systemName: "folder.fill").foregroundStyle(item.isDone ? Color.secondary : Theme.blue)
                 Text(item.worktree.name).fontWeight(.medium)
                 Text(item.repo).foregroundStyle(.secondary).lineLimit(1)
+                if item.worktree.madeByClaude {
+                    Text("Claude Code").font(.caption2).foregroundStyle(.tertiary)
+                        .help("Made by Claude Code in .claude/worktrees")
+                }
                 Spacer()
                 WorktreeStatePill(item: item)
             }
