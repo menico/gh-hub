@@ -666,3 +666,31 @@ final class DraftPlacementTests: XCTestCase {
         XCTAssertEqual(result.loose.map(\.body), ["line outside", "not changed"])
     }
 }
+
+final class SnapshotCacheTests: XCTestCase {
+    func testRoundTripAndVersion() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("snap-\(UUID().uuidString)/snapshots.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let cache = SnapshotCache(file: file)
+        XCTAssertTrue(cache.load().snapshots.isEmpty)
+
+        let pr = PullRequest(nodeID: "PR_1", number: 7, title: "Fix", body: "", url: URL(string: "https://github.com/o/r/pull/7")!,
+                             repo: "o/r", author: "someone", authorAvatar: nil, isDraft: false,
+                             createdAt: Date(timeIntervalSince1970: 1_700_000_000), updatedAt: Date(timeIntervalSince1970: 1_700_000_100),
+                             additions: 1, deletions: 2, changedFiles: 1, reviewDecision: .reviewRequired, mergeable: .mergeable,
+                             checks: .success, headRef: "fix", baseRef: "main", lane: .reviewRequested, accountID: "github.com/a",
+                             linkedIssues: [], myReview: .commented)
+        let snap = Snapshot(login: "a", avatar: nil, reviewRequests: [pr], reviewed: [], mine: [], assignedIssues: [], createdIssues: [],
+                            repos: [Repo(nameWithOwner: "o/r", defaultBranch: "main", pushedAt: nil, accountID: "github.com/a")])
+        cache.save(["github.com/a": snap, "github.com/b": snap], order: ["github.com/b", "github.com/a"])
+        XCTAssertEqual(cache.load().order, ["github.com/b", "github.com/a"])
+        let back = try XCTUnwrap(cache.load().snapshots["github.com/a"])
+        XCTAssertEqual(back.reviewRequests, [pr])
+        XCTAssertEqual(back.repos.first?.nameWithOwner, "o/r")
+
+        // A file from another version is ignored.
+        let text = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "\"version\":1", with: "\"version\":0")
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(cache.load().snapshots.isEmpty)
+    }
+}

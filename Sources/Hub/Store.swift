@@ -130,6 +130,31 @@ final class Store {
     /// The last good answer per account, kept through a failed refresh so a
     /// passing GitHub hiccup does not empty the lists.
     private var lastGood: [String: Snapshot] = [:]
+    private let snapshotCache = SnapshotCache()
+
+    /// What a pull request's page showed last, so opening it again shows that at
+    /// once while fresh data loads. Memory only; the 40 most recently opened.
+    struct PRDetailCache {
+        var files: [PRFile]?
+        var viewed: Set<String> = []
+        var changedSinceViewed: Set<String> = []
+        var conversation: PRConversation?
+        var sinceReview: CodeSinceReview?
+        var touched = Date.now
+    }
+    @ObservationIgnored private var prDetails: [String: PRDetailCache] = [:]
+
+    func prDetail(_ id: String) -> PRDetailCache? { prDetails[id] }
+
+    func updatePRDetail(_ id: String, _ change: (inout PRDetailCache) -> Void) {
+        var entry = prDetails[id] ?? PRDetailCache()
+        change(&entry)
+        entry.touched = .now
+        prDetails[id] = entry
+        if prDetails.count > 40, let oldest = prDetails.min(by: { $0.value.touched < $1.value.touched })?.key {
+            prDetails[oldest] = nil
+        }
+    }
     private var loop: Task<Void, Never>?
     private var activation: NSObjectProtocol?
 
@@ -283,6 +308,7 @@ final class Store {
     func start() {
         guard loop == nil else { return }
         loop = Task { [weak self] in
+            await self?.restoreSnapshots()
             await self?.connect()
             while !Task.isCancelled {
                 await self?.refresh()
@@ -319,6 +345,10 @@ final class Store {
             let found = try await GHCLI.accounts()
             guard !found.isEmpty else {
                 setupError = "No GitHub accounts are signed in to gh. Run `gh auth login` and press refresh."
+                // Nothing from last time stays on show once you have signed out.
+                accounts = []
+                lastGood = [:]
+                await assemble(lookUpMissingRepos: false)
                 return
             }
             var states: [AccountState] = []
@@ -330,6 +360,9 @@ final class Store {
                 } catch {
                     states.append(AccountState(account: account, error: error.localizedDescription))
                 }
+            }
+            for index in states.indices where states[index].avatar == nil {
+                states[index].avatar = lastGood[states[index].id]?.avatar
             }
             self.clients = clients
             Theme.accountOrder = states.map(\.id)
@@ -357,28 +390,68 @@ final class Store {
             for await (id, result) in group { snapshots[id] = result }
         }
 
+        var fetchedAny = false
+        for index in accounts.indices {
+            switch snapshots[accounts[index].id] {
+            case .success(let snap):
+                accounts[index].avatar = snap.avatar
+                accounts[index].error = nil
+                lastGood[accounts[index].id] = snap
+                fetchedAny = true
+            case .failure(let error):
+                accounts[index].error = error.localizedDescription
+            case nil:
+                break
+            }
+        }
+        await assemble(lookUpMissingRepos: true)
+        if fetchedAny && persists {
+            let keep = lastGood.filter { id, _ in accounts.contains { $0.id == id } }
+            let order = accounts.map(\.id)
+            Task.detached(priority: .utility) { [snapshotCache] in snapshotCache.save(keep, order: order) }
+        }
+
+        await refreshRuns(prRepos: Set((reviewRequests + myPulls).map(\.repo)))
+        await refreshNotifications()
+        for index in accounts.indices {
+            accounts[index].usage = clients[accounts[index].id]?.cache.snapshot
+        }
+        lastRefresh = .now
+        notifyChanges()
+        if claude.isStale { Task { await claude.scan() } }
+    }
+
+    /// Shows what GitHub said last time, saved on disk, while `gh` is asked for
+    /// the accounts and the first refresh runs.
+    func restoreSnapshots() async {
+        guard persists, lastRefresh == nil, accounts.isEmpty else { return }
+        let saved = await Task.detached(priority: .userInitiated) { [snapshotCache] in snapshotCache.load() }.value
+        // The accounts as they were last time; connect() replaces them with what gh says now.
+        var restored = false
+        for id in saved.order {
+            guard let snap = saved.snapshots[id], let slash = id.firstIndex(of: "/") else { continue }
+            accounts.append(AccountState(account: Account(login: String(id[id.index(after: slash)...]), host: String(id[..<slash])),
+                                         avatar: snap.avatar))
+            lastGood[id] = snap
+            restored = true
+        }
+        if restored { Theme.accountOrder = accounts.map(\.id) }
+        // The refresh may have finished first; its answer is newer.
+        guard restored, lastRefresh == nil else { return }
+        await assemble(lookUpMissingRepos: false)
+    }
+
+    /// Builds the lists from each account's last good snapshot.
+    private func assemble(lookUpMissingRepos: Bool) async {
         // Accounts in a stable order; a pull request or repository seen by
         // several accounts belongs to the first.
         var reviews: [PullRequest] = [], mine: [PullRequest] = [], reviewed: [PullRequest] = [], repos: [Repo] = []
         var issues: [Issue] = [], seenIssues = Set<String>()
         var seenPRs = Set<String>(), seenRepos = Set<String>()
         var seenBy: [String: Set<String>] = [:]
-        for index in accounts.indices {
-            let id = accounts[index].id
-            var snapshot: Snapshot?
-            switch snapshots[id] {
-            case .success(let snap):
-                accounts[index].avatar = snap.avatar
-                accounts[index].error = nil
-                lastGood[id] = snap
-                snapshot = snap
-            case .failure(let error):
-                accounts[index].error = error.localizedDescription
-                snapshot = lastGood[id]
-            case nil:
-                break
-            }
-            if let snap = snapshot {
+        for state in accounts {
+            let id = state.id
+            if let snap = lastGood[id] {
                 for issue in snap.assignedIssues + snap.createdIssues {
                     seenBy["issue:\(issue.nodeID)", default: []].insert(id)
                 }
@@ -402,7 +475,7 @@ final class Store {
             for name in wanted.repos {
                 seenBy["repo:\(name)", default: []].insert(state.id)
                 guard known.insert(name.lowercased()).inserted else { continue }
-                if extraRepos[name] == nil { extraRepos[name] = try? await client.repository(name) }
+                if extraRepos[name] == nil, lookUpMissingRepos { extraRepos[name] = try? await client.repository(name) }
                 if let repo = extraRepos[name] { repos.append(repo) }
             }
         }
@@ -415,15 +488,6 @@ final class Store {
         myPulls = mine.sorted { $0.updatedAt > $1.updatedAt }
         self.issues = issues.sorted { $0.updatedAt > $1.updatedAt }
         self.repos = repos.sorted { ($0.pushedAt ?? .distantPast) > ($1.pushedAt ?? .distantPast) }
-
-        await refreshRuns(prRepos: Set((reviews + mine).map(\.repo)))
-        await refreshNotifications()
-        for index in accounts.indices {
-            accounts[index].usage = clients[accounts[index].id]?.cache.snapshot
-        }
-        lastRefresh = .now
-        notifyChanges()
-        if claude.isStale { Task { await claude.scan() } }
     }
 
     /// Runs for recently pushed repositories, the repositories of open pull

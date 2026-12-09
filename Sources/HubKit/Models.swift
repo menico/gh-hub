@@ -11,19 +11,19 @@ public struct Account: Identifiable, Hashable, Sendable, Codable {
     }
 }
 
-public enum ReviewDecision: String, Sendable {
+public enum ReviewDecision: String, Sendable, Codable {
     case approved = "APPROVED"
     case changesRequested = "CHANGES_REQUESTED"
     case reviewRequired = "REVIEW_REQUIRED"
 }
 
-public enum Mergeable: String, Sendable {
+public enum Mergeable: String, Sendable, Codable {
     case mergeable = "MERGEABLE"
     case conflicting = "CONFLICTING"
     case unknown = "UNKNOWN"
 }
 
-public enum CheckState: String, Sendable {
+public enum CheckState: String, Sendable, Codable {
     case success = "SUCCESS"
     case failure = "FAILURE"
     case error = "ERROR"
@@ -34,8 +34,8 @@ public enum CheckState: String, Sendable {
     public var isPending: Bool { self == .pending || self == .expected }
 }
 
-public struct PullRequest: Identifiable, Hashable, Sendable {
-    public enum Lane: String, Sendable { case reviewRequested, mine }
+public struct PullRequest: Identifiable, Hashable, Sendable, Codable {
+    public enum Lane: String, Sendable, Codable { case reviewRequested, mine }
 
     public let nodeID: String
     public let number: Int
@@ -92,7 +92,7 @@ public struct PullRequest: Identifiable, Hashable, Sendable {
     public var filesURL: URL { url.appending(path: "files") }
     public var commitsURL: URL { url.appending(path: "commits") }
 
-    public enum MyReview: String, Sendable {
+    public enum MyReview: String, Sendable, Codable {
         case approved = "APPROVED"
         case changesRequested = "CHANGES_REQUESTED"
         case commented = "COMMENTED"
@@ -101,9 +101,9 @@ public struct PullRequest: Identifiable, Hashable, Sendable {
 }
 
 /// One end of a pull request ↔ issue relation.
-public struct LinkedItem: Identifiable, Hashable, Sendable {
-    public enum Kind: String, Sendable { case pullRequest, issue }
-    public enum Relation: String, Sendable {
+public struct LinkedItem: Identifiable, Hashable, Sendable, Codable {
+    public enum Kind: String, Sendable, Codable { case pullRequest, issue }
+    public enum Relation: String, Sendable, Codable {
         /// The pull request closes the issue when merged.
         case closes
         /// The pull request only mentions the issue.
@@ -134,19 +134,19 @@ public struct LinkedItem: Identifiable, Hashable, Sendable {
     }
 }
 
-public struct Person: Hashable, Sendable {
+public struct Person: Hashable, Sendable, Codable {
     public let login: String
     public let avatar: URL?
 }
 
-public struct IssueLabel: Hashable, Sendable {
+public struct IssueLabel: Hashable, Sendable, Codable {
     public let name: String
     /// Six hex digits, no "#".
     public let color: String
 }
 
-public struct Issue: Identifiable, Hashable, Sendable {
-    public enum Lane: String, Sendable { case assigned, created }
+public struct Issue: Identifiable, Hashable, Sendable, Codable {
+    public enum Lane: String, Sendable, Codable { case assigned, created }
 
     public let nodeID: String
     public let number: Int
@@ -169,7 +169,7 @@ public struct Issue: Identifiable, Hashable, Sendable {
     public var id: String { nodeID }
 }
 
-public struct Repo: Identifiable, Hashable, Sendable {
+public struct Repo: Identifiable, Hashable, Sendable, Codable {
     public let nameWithOwner: String
     public let defaultBranch: String
     public let pushedAt: Date?

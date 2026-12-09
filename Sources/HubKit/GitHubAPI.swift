@@ -1,7 +1,7 @@
 import Foundation
 
 /// Everything one account contributes to the dashboard, fetched in one query.
-public struct Snapshot: Sendable {
+public struct Snapshot: Sendable, Codable {
     public var login: String
     public var avatar: URL?
     public var reviewRequests: [PullRequest]

@@ -195,6 +195,7 @@ struct PRDetailView: View {
             actionBar
         }
         .task {
+            showCached()
             async let a: Void = loadFiles()
             async let b: Void = loadConversation()
             _ = await (a, b)
@@ -397,6 +398,10 @@ struct PRDetailView: View {
         Binding(get: { viewed.contains(file.id) }, set: { isViewed in
             if isViewed { viewed.insert(file.id); collapsed.insert(file.id) } else { viewed.remove(file.id) }
             changedSinceViewed.remove(file.id)
+            store.updatePRDetail(pr.nodeID) { [viewed, changedSinceViewed] in
+                $0.viewed = viewed
+                $0.changedSinceViewed = changedSinceViewed
+            }
             // Saved on GitHub, so it holds after a restart and on the website.
             let pr = pr, path = file.filename
             Task {
@@ -528,22 +533,49 @@ struct PRDetailView: View {
         .background(.bar)
     }
 
+    /// What this pull request showed last time it was open, while fresh data loads.
+    private func showCached() {
+        guard let cached = store.prDetail(pr.nodeID) else { return }
+        if let cachedFiles = cached.files {
+            showFiles(cachedFiles)
+            viewed = cached.viewed
+            changedSinceViewed = cached.changedSinceViewed
+            collapsed.formUnion(cached.viewed)
+            loading = false
+        }
+        conversation = cached.conversation
+        sinceReview = cached.sinceReview
+    }
+
+    private func showFiles(_ list: [PRFile]) {
+        files = list
+        tree = FileNode.tree(list)
+        showFileList = list.count <= 80
+        // Lock files and generated files are rarely what a reviewer wants first.
+        collapsed = Set(list.filter { $0.isNoise || $0.additions + $0.deletions > 400 }.map(\.id))
+    }
+
     private func loadFiles() async {
         guard let client = store.client(actor) else { return }
         do {
-            files = try await client.files(of: pr)
-            tree = FileNode.tree(files)
-            showFileList = files.count <= 80
-            // Lock files and generated files are rarely what a reviewer wants first.
-            collapsed = Set(files.filter { $0.isNoise || $0.additions + $0.deletions > 400 }.map(\.id))
+            let fresh = try await client.files(of: pr)
+            // Unchanged since the cached copy: keep what you folded or unfolded meanwhile.
+            let unchanged = !loading && fresh == files
+            if !unchanged { showFiles(fresh) }
             // GitHub remembers what you viewed; viewed files start collapsed.
             if let marks = try? await client.viewedFiles(of: pr) {
+                collapsed.formUnion(unchanged ? marks.viewed.subtracting(viewed) : marks.viewed)
                 viewed = marks.viewed
                 changedSinceViewed = marks.changedSince
-                collapsed.formUnion(marks.viewed)
+            }
+            loadError = nil
+            store.updatePRDetail(pr.nodeID) {
+                $0.files = fresh
+                $0.viewed = viewed
+                $0.changedSinceViewed = changedSinceViewed
             }
         } catch {
-            loadError = error.localizedDescription
+            if files.isEmpty { loadError = error.localizedDescription }
         }
         loading = false
     }
@@ -553,6 +585,10 @@ struct PRDetailView: View {
         if let fresh = try? await client.conversation(of: pr) {
             conversation = fresh
             await loadSinceReview(fresh, client: client)
+            store.updatePRDetail(pr.nodeID) {
+                $0.conversation = fresh
+                $0.sinceReview = sinceReview
+            }
         }
     }
 
