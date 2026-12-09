@@ -100,6 +100,7 @@ cask "$CASK" do
   zap trash: [
     "~/Library/Preferences/io.github.menico.gh-hub.plist",
     "~/Library/Application Support/io.github.menico.gh-hub",
+    "~/Library/Caches/io.github.menico.gh-hub",
   ]
 end
 CASKFILE
