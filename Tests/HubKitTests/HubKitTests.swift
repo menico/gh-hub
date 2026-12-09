@@ -203,6 +203,8 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(trees[1].branch, "feat/x")
         XCTAssertEqual(trees[1].pullRequestNumber, 12)
         XCTAssertNil(trees[2].branch)
+        XCTAssertFalse(trees[1].madeByClaude)
+        XCTAssertTrue(Worktree(path: "/r/app/.claude/worktrees/cool-name", clone: "/r/app").madeByClaude)
     }
 
     func testGhosttyLook() {
@@ -621,5 +623,46 @@ final class ReviewCheckoutTests: XCTestCase {
         ReviewCheckout.remove(path, clone: clone)
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
         XCTAssertEqual(ReviewCheckout.leftovers(of: clone), [])
+    }
+}
+
+final class GitHubErrorMessageTests: XCTestCase {
+    func testUnprocessableEntityShowsTheReason() {
+        let strings = #"{"message":"Unprocessable Entity","errors":["Review Can not approve your own pull request"],"status":"422"}"#
+        XCTAssertEqual(GitHubClient.message(in: Data(strings.utf8)),
+                       "Unprocessable Entity: Review Can not approve your own pull request")
+        let objects = #"{"message":"Validation Failed","errors":[{"resource":"PullRequestReview","code":"custom","message":"User can only have one pending review per pull request"},{"resource":"Issue","field":"title","code":"missing_field"}]}"#
+        XCTAssertEqual(GitHubClient.message(in: Data(objects.utf8)),
+                       "Validation Failed: User can only have one pending review per pull request; Issue title missing_field")
+        XCTAssertEqual(GitHubClient.message(in: Data(#"{"message":"Not Found"}"#.utf8)), "Not Found")
+    }
+}
+
+final class DraftPlacementTests: XCTestCase {
+    private func file(_ name: String, _ patch: String?) throws -> PRFile {
+        var json: [String: Any] = ["filename": name, "status": "modified", "additions": 1, "deletions": 1]
+        if let patch { json["patch"] = patch }
+        return try JSONDecoder().decode(PRFile.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testLinesOnEachSide() {
+        let patch = "@@ -10,3 +10,4 @@ func x\n a\n-b\n+c\n+d\n e\n\\ No newline at end of file"
+        XCTAssertEqual(DraftPlacement.lines(in: patch, side: .right), [10, 11, 12, 13])
+        XCTAssertEqual(DraftPlacement.lines(in: patch, side: .left), [10, 11, 12])
+    }
+
+    func testFilesOutsideTheDiffGoLoose() throws {
+        let files = [try file("src/app.ts", "@@ -1,2 +1,2 @@\n a\n-b\n+c"), try file("big.bin", nil)]
+        let drafts = [
+            DraftComment(path: "src/app.ts", line: 2, side: .right, body: "ok"),
+            DraftComment(path: "./src/app.ts", line: 1, side: .right, body: "prefixed"),
+            DraftComment(path: "src/app.ts", line: 40, side: .right, body: "line outside"),
+            DraftComment(path: "src/other.ts", line: 1, side: .right, body: "not changed"),
+            DraftComment(path: "big.bin", line: 7, side: .right, body: "no patch"),
+        ]
+        let result = DraftPlacement.place(drafts, in: files)
+        XCTAssertEqual(result.placed.map(\.body), ["ok", "prefixed", "no patch"])
+        XCTAssertEqual(result.placed[1].path, "src/app.ts")
+        XCTAssertEqual(result.loose.map(\.body), ["line outside", "not changed"])
     }
 }

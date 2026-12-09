@@ -99,8 +99,19 @@ public struct GitHubClient: Sendable {
     }
 
     static func message(in data: Data) -> String {
-        struct Body: Decodable { var message: String? }
-        if let body = try? JSONDecoder().decode(Body.self, from: data), let message = body.message { return message }
+        // A 422's message is just "Unprocessable Entity"; the reason is in `errors`,
+        // as plain strings or as objects with a message, field or code.
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let message = object["message"] as? String {
+            let details = (object["errors"] as? [Any] ?? []).compactMap { item -> String? in
+                if let text = item as? String { return text }
+                guard let error = item as? [String: Any] else { return nil }
+                if let text = error["message"] as? String { return text }
+                let parts = [error["resource"], error["field"], error["code"]].compactMap { $0 as? String }
+                return parts.isEmpty ? nil : parts.joined(separator: " ")
+            }
+            return details.isEmpty ? message : message + ": " + details.joined(separator: "; ")
+        }
         let text = String(decoding: data.prefix(2000), as: UTF8.self)
         // Gateway errors come back as an HTML page; its title is the useful part.
         if text.range(of: "<html", options: .caseInsensitive) != nil {

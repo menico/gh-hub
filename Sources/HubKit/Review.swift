@@ -205,7 +205,20 @@ extension GitHubClient {
     }
 
     /// Submits a review, with any line comments written for it.
+    ///
+    /// GitHub turns the whole review down (422) if one line comment names a file
+    /// or line outside the diff, so those go into the summary instead.
     public func submitReview(_ pr: PullRequest, event: ReviewEvent, body: String, comments: [DraftComment], commit: String?) async throws {
+        var body = body
+        var comments = comments
+        if !comments.isEmpty {
+            let placement = DraftPlacement.place(comments, in: try await files(of: pr))
+            comments = placement.placed
+            if !placement.loose.isEmpty {
+                let notes = placement.loose.map { "**`\($0.path)` line \($0.line)**\n\n\($0.body)" }.joined(separator: "\n\n---\n\n")
+                body = [body, notes].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            }
+        }
         var json: [String: Any] = ["event": event.rawValue]
         if !body.isEmpty { json["body"] = body }
         if let commit { json["commit_id"] = commit }
